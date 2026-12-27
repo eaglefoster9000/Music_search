@@ -1,0 +1,23 @@
+
+# Compiled executables
+*.exe
+*.o
+a.out
+/s
+build/
+
+# Generated audio data
+voltages.json
+*.npy
+*.wav
+
+# Python temporary files
+__pycache__/
+.venv/
+
+# Local IDE configuration
+.vscode/
+
+# Operating system files
+.DS_Store
+Thumbs.db
