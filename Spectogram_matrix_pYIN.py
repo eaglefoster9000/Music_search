@@ -1,5 +1,6 @@
 import numpy as np
 import json 
+import sys
 from numpy.lib.stride_tricks import sliding_window_view
 
 with open ("voltages.json", "r") as file:
@@ -7,9 +8,9 @@ with open ("voltages.json", "r") as file:
 
 sample_rate = data["Sample Rate"]
 Total_Samples = data["Total Samples"]
+np.set_printoptions(threshold=sys.maxsize)
 
 
-''
 
 
 
@@ -33,10 +34,10 @@ Hop_size = int(sample_rate *(10/1000))
 
 ''' NO. of Samples in a frame = total samples in one second(48000 Hz )      X      Time (20 ms)/1000(in seconds) this is the formula used
 for to calculate the frame size; where number of samples is equal to frame size '''
-
+'USed 50 ms in time instead of 20 millisecond'
 'Now we have calculate number of frames or you can say frame size  '
 
-Frame_size = int(sample_rate*(20/1000))
+Frame_size = int(sample_rate*(50/1000))
 
 Total_Frames =( Total_Samples - int(Frame_size)) // int(Hop_size) +1
 
@@ -55,10 +56,14 @@ fft_length = 2*int(Frame_size) -1
 f_min =80
 f_max = 1000
 
-min_lag = int(np.ceil(sample_rate / f_max))
+'Changes here used floor fucniton instead of ciel to calculate minimum lag and vice versa'
+min_lag = max(
+    1,
+    int(np.floor(sample_rate / f_max))
+)
 
 max_lag = min(
-    int(np.floor(sample_rate / f_min)),
+    int(np.ceil(sample_rate / f_min)),
     Frame_size - 2
 )
 
@@ -102,12 +107,14 @@ Total_Frames = v.shape[0]
 'Applying DFT'
 
 'Axis = 0 means calculate DFT from column values and AXis = 1 means calculate it from rows value'
-'rfft is used to neglect negative samples'
 
-# Correction: rfft omits redundant negative frequency bins
+
+# rfft omits redundant negative frequency bins
 # Negative amplitude samples are still included
 
 spectogram_matrix = (np.fft.rfft(v,n = fft_length, axis=1)).T
+
+np.save("spectogram.npy", spectogram_matrix)
 
 magnitude = np.abs(spectogram_matrix)
 
@@ -115,6 +122,8 @@ power = magnitude **2
 
 
 'Autocorrelation with zero padding'
+'Autocorrelation theorem where you multiply real to imaginary you get the magnitude squared of that element '
+
 
 R = np.fft.irfft(power,n=fft_length, axis = 0)
 
@@ -127,7 +136,7 @@ C = np.cumsum(square_amplitudes, axis =1)
 
 C = np.pad(C, ((0, 0), (1, 0)), mode="constant")
 
-
+'C[row_start:row_stop:row_step, column_start:column_stop:column_step]'
 'Reference signal Energy'
 
 E1 = C[:, Frame_size - lags].T
@@ -142,6 +151,10 @@ R_selected = R[lags, :]
 
 
 'YIN or Difference function'
+'Autocorrelation mein hum amplitude samples ko multiply karte hain.'
+
+'YIN Difference Function mein hum amplitude samples ko subtract karte hain, square karte hain, aur add karte hain.'
+'Zero ka matlab hai ki compare kiye gaye amplitude samples mein koi difference nahi hai.'
 
 D = E1 + E2 - 2*R_selected
 
@@ -149,21 +162,20 @@ D = np.maximum(D,0)
 
 D[0,:] = 0
 
+print(D[:,0])
+print(D.shape)
+print(D[:,0].shape)
 
 
-# YIN Difference Function
-
-D = E1 + E2 - 2 * R_selected
-
-D = np.maximum(D, 0)
-
-D[0, :] = 0
 
 
-# Cumulative Mean Normalized Difference Function
+# Cumulative Mean Normalized Difference Function (CMNDF)
+#YE kya krta h using cumsum function ye pehele add krta h values ko till the given lag lets say n uske baad uska mean nikalta h
+# then ye formula lgta h; the calculated meanof differnece values/the actual difference value
+# and this helps us to find the relationship between mean till lag n and the the calcualted mean from the accumalated sum  
 
 # Step 1 - Cumulative sum of differences
-
+# A low value suggests a possible repeating amplitude pattern; it is not a probability.
 cumulative_difference = np.cumsum(
     D[1:, :],
     axis=0
@@ -189,10 +201,10 @@ np.divide(
     out=CMNDF[1:, :],
     where=cumulative_mean > 0
 )
-
+ 
 print("Difference matrix", D.shape)
 print("CMNDF matrix", CMNDF.shape)
-
+print(CMNDF)
 
 # Local minima detection
 
@@ -223,9 +235,9 @@ print(candidate_values)
 
 
 
-# ============================================================
+#.
 #                     pYIN STARTS HERE
-# ============================================================
+#.
 
 
 # Step 1 - Creating logarithmic pitch bins
@@ -373,9 +385,9 @@ for t in range(Total_Frames):
 
 
 
-# ============================================================
+#.
 #              VOICED AND UNVOICED PROBABILITIES
-# ============================================================
+
 
 
 # Step 11 - Calculate voiced probability of each frame
@@ -396,11 +408,24 @@ unvoiced_probability = 1 - voiced_probability
 
 observations[n_bins:] = unvoiced_probability / n_bins
 
+# Reject pitch candidates with insufficient
+# voicing confidence
 
+confidence_threshold = 0.20
 
-# ============================================================
+low_confidence = (
+    voiced_probability < confidence_threshold
+)
+
+observations[:n_bins, low_confidence] = 0.0
+
+observations[n_bins:, low_confidence] = (
+    1.0 / n_bins
+)
+
+#.
 #                   HIDDEN MARKOV MODEL
-# ============================================================
+#.
 
 
 # Step 12 - Define maximum pitch transition rate
@@ -471,9 +496,9 @@ with np.errstate(divide="ignore"):
 
 
 
-# ============================================================
-#                    VITERBI ALGORITHM
-# ============================================================
+#.
+# VITERBI ALGORITHM
+#.
 
 
 # Step 14 - Initialize backtracking matrix
@@ -563,9 +588,8 @@ for t in range(1, Total_Frames):
 
 
 
-# ============================================================
-#                       BACKTRACKING
-# ============================================================
+
+#BACKTRACKING
 
 
 # Step 16 - Initialize optimal pitch path
@@ -586,9 +610,9 @@ for t in range(Total_Frames - 1, 0, -1):
 
 
 
-# ============================================================
-#                   FINAL PITCH CONTOUR
-# ============================================================
+
+#FINAL PITCH CONTOUR
+
 
 
 # Step 17 - Identify voiced frames
@@ -632,4 +656,4 @@ print("Voiced flags")
 print(voiced_flag)
 
 print("Time in seconds")
-print(time_seconds)
+print(time_seconds)  
