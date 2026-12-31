@@ -657,3 +657,5 @@ print(voiced_flag)
 
 print("Time in seconds")
 print(time_seconds)  
+
+np.save("Pitch_contour.npy", Pitch_contour)
